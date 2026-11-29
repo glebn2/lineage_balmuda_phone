@@ -1,15 +1,15 @@
 [
   {
-    "datetime": 1795204088,
+    "datetime": 1795952732,
     "files": [
       {
-        "filename": "lineage-24.0-20261120-UNOFFICIAL-BALMUDA_Phone-OTA.zip",
+        "filename": "lineage-24.0-20261129-UNOFFICIAL-BALMUDA_Phone-OTA.zip",
         "os_patch_level": "2026-10-01",
         "os_sdk_level": "37",
-        "ota_property_files": "payload_metadata.bin:4391:124399,payload.bin:4391:1147523117,payload_properties.txt:1147527566:156,apex_info.pb:1966:1414,care_map.pb:3427:917,metadata:69:676,metadata.pb:813:1105",
-        "sha256": "28ce85c667671771692e10154ccca0970866142622576b49299e037ca51e58d6",
-        "size": 1147530633,
-        "url": "https://github.com/glebn2/lineage_balmuda_phone/releases/download/24.0-20261120/lineage-24.0-20261120-UNOFFICIAL-BALMUDA_Phone-OTA.zip"
+        "ota_property_files": "payload_metadata.bin:4391:124850,payload.bin:4391:1149395723,payload_properties.txt:1149400172:156,apex_info.pb:1966:1414,care_map.pb:3427:917,metadata:69:676,metadata.pb:813:1105",
+        "sha256": "5849a04c23781ebc0d248487f85b7d5079dde5dab769bdcdf8b1dbd682fd85cd",
+        "size": 1149403239,
+        "url": "https://github.com/glebn2/lineage_balmuda_phone/releases/download/24.0-20261129/lineage-24.0-20261129-UNOFFICIAL-BALMUDA_Phone-OTA.zip"
       }
     ],
     "type": "UNOFFICIAL",
