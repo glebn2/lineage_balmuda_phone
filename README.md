@@ -89,7 +89,12 @@ Signed release:
 - Stock Kyocera 4.19 kernel, DTB, DTBO and modules. The patches make the BPF and kernel version
   checks of Android 17 non-fatal on 4.19.
 - The boot image keeps the stock header version (11.0.0 / 2023-09) so TWRP can decrypt `/data`.
-- SELinux is permissive; vbmeta verification is disabled.
+- SELinux is enforcing; vbmeta verification is disabled.
+- Turnip (Mesa 26.1, Vulkan 1.3 for Adreno 620) ships as a prebuilt updatable graphics driver, used only
+  for the apps picked in Developer options → Graphics Driver Preferences. Build without it:
+  `BALMUDA_ENABLE_TURNIP=false`.
+- The vendor QC2 video codec library is binary-patched to report out-of-resources errors correctly, so
+  Android can reclaim a hardware decoder from a background app.
 
 ## License
 
@@ -159,7 +164,12 @@ TWRP для BALMUDA Phone: [twrp_device_balmuda_A101BM](https://github.com/glebn
 - Штатное ядро Kyocera 4.19, DTB, DTBO и модули. Патчи делают проверки BPF и версии ядра в Android 17
   нефатальными на 4.19.
 - В заголовке boot-образа сохранена стоковая версия (11.0.0 / 2023-09), чтобы TWRP расшифровывал `/data`.
-- SELinux в режиме permissive, проверка vbmeta отключена.
+- SELinux в режиме enforcing, проверка vbmeta отключена.
+- Turnip (Mesa 26.1, Vulkan 1.3 для Adreno 620) входит в сборку готовым обновляемым графическим драйвером и
+  используется только для приложений, выбранных в «Параметрах разработчика → Настройки графического
+  драйвера». Сборка без него: `BALMUDA_ENABLE_TURNIP=false`.
+- Вендорная библиотека видеокодеков QC2 пропатчена в двоичном виде: она правильно сообщает о нехватке
+  ресурсов, и Android может забрать аппаратный декодер у фонового приложения.
 
 ### Лицензия
 
