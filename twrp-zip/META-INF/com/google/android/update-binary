@@ -283,7 +283,13 @@ md_close || unknown "не удалось отключить проверочны
 inspect_system() {
   KIND=unknown
   if [ "$1" = "$SLOT" ]; then
-    grep -Fxq "system$1" "$W/names.$SLOTNUM" || return
+    if ! grep -Fxq "system$1" "$W/names.$SLOTNUM"; then
+      # Empty active slot (stock lives only in the other slot, e.g. after a slot switch on a stock phone):
+      # absent on the same evidence as for the other slot, else unknown.
+      grep -Fxq "system$1" "$W/names.0" "$W/names.1"
+      if [ $? = 1 ] && [ ! -e "$BLK/mapper/system$1" ] && [ ! -L "$BLK/mapper/system$1" ]; then KIND=absent; fi
+      return
+    fi
   else
     grep -Fxq "system$1" "$W/names.0" "$W/names.1"
     case $? in
@@ -334,7 +340,7 @@ case "$ACTIVE_KIND:$PEER_KIND:$PENDING" in
   lineage:*:*|*:lineage:*)
     KEEP_DATA=1
     ui_print "Сейчас установлена LineageOS — обновление, данные сохраняются." ;;
-  stock:stock:0|stock:absent:0) ;;
+  stock:stock:0|stock:absent:0|absent:stock:0) ;;
   *) unknown "system$SLOT=$ACTIVE_KIND, system$OTHER=$PEER_KIND, маркер=$PENDING" ;;
 esac
 # First install: the zip may wipe data itself only if it is NOT on /data, otherwise the next zips in the
