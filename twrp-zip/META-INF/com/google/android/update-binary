@@ -1,7 +1,14 @@
 #!/sbin/sh
-# LineageOS installer for BALMUDA Phone (TWRP). Writes the active slot: logical partitions in super,
-# boot, dtbo, vbmeta and vbmeta_system. Data is kept when LineageOS is already installed, otherwise wiped.
-# Arguments: $1 API version, $2 console fd, $3 zip path.
+# LineageOS installer for BALMUDA Phone (TWRP). Based on the TWRP-session rollback zip: same rebuild of the
+# qti_dynamic_partitions group in super.
+# Writes to the ACTIVE slot: logical partitions in super (system/system_ext/product/vendor/odm), boot, dtbo,
+# vbmeta, vbmeta_system. recovery (TWRP), bootloaders/firmware and the other slot are left alone.
+# Data: kept for recognized LineageOS (or after an interrupted install of this zip); anything else is a
+# first install over stock and is overwritten. Leftovers of stock OTA updates (*-cow partitions and their
+# device-mapper devices, /metadata/ota) are removed as part of the overwrite, never a reason to stop.
+# Logical partitions stay mapped at the end (/dev/block/mapper/*), so GApps/Magisk can be flashed right away.
+# Images are stored as 128 MiB chunks named after slot b (system_b.000 ...), written to the active slot.
+# TWRP args: $1 API version, $2 console fd, $3 zip path.
 
 OUTFD=$2
 ZIP=$3
@@ -30,7 +37,7 @@ fail_after_write() {
   ui_print " "
   ui_print "ОШИБКА: $*"
   ui_print "Запись прервана. TWRP не тронут. Не форматируйте данные."
-  ui_print "Повторная установка допустима, если проверка распознает LineageOS."
+  ui_print "Установите этот zip ещё раз — он продолжит с тем же решением по данным."
   exit 1
 }
 # TWRP sh (mksh) arithmetic is 32-bit while sizes exceed 2^31: sums and comparisons go through awk
@@ -63,6 +70,7 @@ unzip -qp "$ZIP" install.prop > $W/install.prop || abort "нет install.prop в
 unzip -qp "$ZIP" images.txt > $W/images.txt || abort "нет images.txt в zip"
 VERSION=$(grep '^version=' $W/install.prop | cut -d= -f2)
 SUPER_SIZE=$(grep '^super_size=' $W/install.prop | cut -d= -f2)
+TEST_BUILD=$(grep '^test_build=' $W/install.prop | cut -d= -f2)
 
 ui_print "==============================================="
 ui_print " LineageOS $VERSION для BALMUDA Phone"
@@ -114,11 +122,10 @@ if [ "$LOCKED" = 1 ]; then
   ui_print "  ключ AVB совпадает: ${NEWKEY%${NEWKEY#????????????????}}..."
 fi
 
-unknown() { abort "не удалось безопасно определить состояние установки: $*. Данные не стирались. Не делайте Format Data."; }
-snapshot_stop() { abort "возможен снимок или слияние OTA ($*). Сначала завершите обновление в системе."; }
+unknown() { abort "ошибка чтения ($*). Ничего не записано."; }
 
 # Read all on-disk metadata slots, including the extra liblp table on this device.
-# LP COW entries and updated flags can outlive the update. Check live state separately.
+# Snapshot/merge state in them is ignored: the slot is overwritten and OTA leftovers are removed below.
 read_lp() {
   lpdump --slot="$1" > "$W/lp.$1" 2>> "$TMP/recovery.log" || unknown "lpdump, таблица $1"
   : > "$W/names.$1" || unknown "список разделов super"
@@ -136,42 +143,21 @@ read_lp() {
     /^  Group:/ && part && !block { groups++; if (NF != 2) bad=1 }
     /^  Attributes:/ && part && !block { attrs++ }
     /^  Extents:$/ && part && !block { extents++ }
-    /^Snapshot:[[:space:]]*[^[:space:]]/ || /^Merge completion:/ { live=1 }
-    /^(Update state|Merge status|Snapshot (state|status|merge status)):/ {
-      state=$0
-      sub(/^[^:]*:[[:space:]]*/, "", state)
-      sub(/[[:space:]]+$/, "", state)
-      if (state == "" && $0 ~ /^Snapshot state:/) next
-      if (tolower(state) != "none") live=1
-    }
     END {
-      if (live) exit 2
       if (bad || !part || !block || !group || parts != groups || parts != attrs || parts != extents) exit 1
     }
   ' "$W/lp.$1"
-  case $? in
-    0) ;;
-    2) snapshot_stop "super, таблица $1" ;;
-    *) unknown "формат lpdump, таблица $1" ;;
-  esac
+  [ $? = 0 ] || unknown "формат lpdump, таблица $1"
 }
 read_lp 0
 LP_COUNT=$(awk '/^Metadata slot count:/ {print $4}' "$W/lp.0")
 case "$LP_COUNT" in 2|3) ;; *) unknown "число таблиц super";; esac
 read_lp 1
 # A third metadata slot (count 3, Virtual A/B layout) is unused on device: lpdump cannot read it
-# (system/extras/partition_tools/lpdump.cc dumps 2 slots on Android). Live snapshot state is checked
-# through /metadata/ota and the dm mappers instead.
+# (system/extras/partition_tools/lpdump.cc dumps 2 slots on Android).
 [ "$(awk '/^Metadata slot count:/ {print $4}' "$W/lp.1")" = "$LP_COUNT" ] ||
   unknown "разное число таблиц super"
 cp "$W/lp.$SLOTNUM" "$W/lpdump.txt" || unknown "копия lpdump"
-for d in "$ROOT"/sys/class/block/dm-*; do
-  [ -d "$d" ] || continue
-  read -r dm_name < "$d/dm/name" || unknown "имя устройства device-mapper"
-  case "$dm_name" in
-    *-cow*|*_cow*|*-base|*-src|scratch_ota_metadata*) snapshot_stop "device-mapper: $dm_name" ;;
-  esac
-done
 
 # Reuse /metadata only when mountinfo identifies the actual ext4 block device.
 # Without an existing mount, inspect a clean ext4 filesystem without journal replay.
@@ -215,70 +201,15 @@ md_close() {
   [ "$MD_OWN" = 0 ] || umount "$W/md" || return 1
   MD_OWN=0
 }
-# libsnapshot uses proto3 SnapshotUpdateStatus (state is enum field 1, None=0).
-# Legacy state files can be text. Read bytes through od, never binary shell variables.
-snapshot_state_none() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
-  bytes=$(od -An -v -tu1 -N 4097 "$1") || return 1
-  printf '%s\n' "$bytes" | awk '
-    function varint(limit,    j, b, m) {
-      value=0; m=1
-      for (j=0; j<limit && pos<=n; j++) {
-        b=v[pos++]; value+=(b%128)*m
-        if (b<128) return !(j==9 && b>1)
-        m*=128
-      }
-      return 0
-    }
-    { for (i=1; i<=NF; i++) v[++n]=$i }
-    END {
-      if (n>4096) exit 1
-      if (!n || ((n==4 || (n==5 && v[5]==10)) &&
-                 v[1]==110 && v[2]==111 && v[3]==110 && v[4]==101)) exit 0
-      pos=1
-      while (pos<=n) {
-        if (!varint(5) || value<8 || value>4294967295) exit 1
-        field=int(value/8); wire=value%8
-        if (field==1 && wire!=0) exit 1
-        if (wire==0) {
-          if (!varint(10) || (field==1 && value!=0)) exit 1
-        } else if (wire==2) {
-          if (!varint(5) || value>n-pos+1) exit 1
-          pos+=value
-        } else if (wire==1) pos+=8
-        else if (wire==5) pos+=4
-        else exit 1
-        if (pos>n+1) exit 1
-      }
-    }'
-}
+# Marker of an install of this zip that was interrupted: the retry repeats the same data decision
+# ($MARK/first = first install over another firmware, else update that keeps data).
 MARK=a101bm-lineage-install-pending
 PENDING=0
-md_open ro || unknown "раздел /metadata недоступен для проверки"
-ls -a "$MD_VIEW" >/dev/null 2>&1 || unknown "не удалось прочитать /metadata"
-if [ -e "$MD_VIEW/ota" ] || [ -L "$MD_VIEW/ota" ]; then
-  ota=$MD_VIEW/ota
-  [ -d "$ota" ] && [ ! -L "$ota" ] && ls -a "$ota" >/dev/null 2>&1 ||
-    snapshot_stop "/metadata/ota не читается"
-  if [ -e "$ota/state" ] || [ -L "$ota/state" ]; then
-    snapshot_state_none "$ota/state" || snapshot_stop "/metadata/ota/state активен или не читается"
-  fi
-  for n in snapshot-boot rollback-indicator allow-forward-merge merge_state \
-           snapshot-boot-without-slot-switch; do
-    if [ -e "$ota/$n" ] || [ -L "$ota/$n" ]; then snapshot_stop "/metadata/ota/$n"; fi
-  done
-  if [ -e "$ota/snapshots" ] || [ -L "$ota/snapshots" ]; then
-    [ -d "$ota/snapshots" ] && [ ! -L "$ota/snapshots" ] ||
-      snapshot_stop "/metadata/ota/snapshots"
-    snapshots=$(ls -A "$ota/snapshots") || snapshot_stop "каталог снимков не читается"
-    [ -z "$snapshots" ] || snapshot_stop "/metadata/ota/snapshots"
-  fi
+if md_open ro; then
+  [ -d "$MD_VIEW/$MARK" ] && PENDING=1
+  [ -d "$MD_VIEW/$MARK/first" ] && PENDING=2
+  md_close || ui_print "  (не удалось отключить проверочный /metadata)"
 fi
-if [ -e "$MD_VIEW/$MARK" ] || [ -L "$MD_VIEW/$MARK" ]; then
-  [ -d "$MD_VIEW/$MARK" ] && [ ! -L "$MD_VIEW/$MARK" ] || unknown "повреждён маркер установки"
-  PENDING=1
-fi
-md_close || unknown "не удалось отключить проверочный /metadata"
 
 inspect_system() {
   KIND=unknown
@@ -301,7 +232,7 @@ inspect_system() {
     esac
   fi
   is_block "$BLK/mapper/system$1" || return
-  mkdir -p "$W/sys" || unknown "каталог для проверки system"
+  mkdir -p "$W/sys" || return
   mount -t ext4 -o ro,noload "$BLK/mapper/system$1" "$W/sys" 2>/dev/null || return
   SYS_OWN=1
   prop=$W/sys/system/build.prop
@@ -336,24 +267,35 @@ if [ "$ACTIVE_KIND" != lineage ]; then
   PEER_KIND=$KIND
 fi
 KEEP_DATA=0
+UNREAD=0
 case "$ACTIVE_KIND:$PEER_KIND:$PENDING" in
+  *:*:2) ui_print "Предыдущая первая установка этого zip была прервана — повторяю её." ;;
   lineage:*:*|*:lineage:*)
     KEEP_DATA=1
     ui_print "Сейчас установлена LineageOS — обновление, данные сохраняются." ;;
-  stock:stock:0|stock:absent:0|absent:stock:0) ;;
-  *) unknown "system$SLOT=$ACTIVE_KIND, system$OTHER=$PEER_KIND, маркер=$PENDING" ;;
+  *:*:1)
+    KEEP_DATA=1
+    ui_print "Предыдущая установка этого zip была прервана — повторяю, данные сохраняются."
+    ui_print "(Если это была первая установка поверх стока — в конце сделайте Format Data.)" ;;
+  *) ui_print "system$SLOT: $ACTIVE_KIND, system$OTHER: $PEER_KIND — перезаписываю."
+    # A system TWRP cannot read might still be LineageOS: install, but leave data to Format Data.
+    case "$ACTIVE_KIND:$PEER_KIND" in *unknown*) UNREAD=1 ;; esac ;;
 esac
 # First install: the zip may wipe data itself only if it is NOT on /data, otherwise the next zips in the
 # TWRP queue (GApps, Magisk) would be wiped too. In that case Format Data is required at the end.
 NEED_FORMAT=0
 if [ "$KEEP_DATA" != 1 ]; then
   zip_path=$(readlink -f "$ZIP" 2>/dev/null || printf '%s\n' "$ZIP")
-  case "${zip_path#"$ROOT"}" in
+  if [ "$UNREAD" = 1 ]; then
+    NEED_FORMAT=1
+    ui_print "Текущую систему не удалось прочитать — данные НЕ стираются,"
+    ui_print "в конце нужен Wipe -> Format Data."
+  else case "${zip_path#"$ROOT"}" in
     /data/*|/sdcard/*|/storage/*|/mnt/runtime/*) NEED_FORMAT=1
       ui_print "Сейчас не LineageOS — первая установка. zip лежит во внутренней памяти:"
       ui_print "данные НЕ стираются сейчас — в конце нужен Wipe -> Format Data." ;;
     *) ui_print "Сейчас не LineageOS — первая установка: данные будут СТЁРТЫ." ;;
-  esac
+  esac; fi
 fi
 
 # zip integrity is not pre-verified here (use TWRP zip signature verification); every written
@@ -376,13 +318,19 @@ reparts() {
   awk '/^  Name:/ {n=$2} / linear / {s[n] += $3 - $1 + 1} /^  Group:/ {g[n]=$2}
        END {for (k in g) printf "%s %s %.0f\n", k, g[k], s[k] * 512}' $W/lpdump.txt > $W/parts.txt
 }
-# Persist the guard before even a size-zero create or group-limit change.
-md_open rw || unknown "не удалось открыть /metadata для маркера"
-if [ "$PENDING" = 0 ]; then
-  mkdir "$MD_VIEW/$MARK" || unknown "не удалось создать маркер установки"
+# Persist the retry marker before even a size-zero create or group-limit change, and drop the OTA state
+# of the firmware being overwritten (else first-stage init may try to apply a stock snapshot).
+if md_open rw; then
+  [ -d "$MD_VIEW/$MARK" ] || mkdir "$MD_VIEW/$MARK" || ui_print "  (не удалось создать маркер установки)"
+  [ "$KEEP_DATA" = 1 ] || mkdir -p "$MD_VIEW/$MARK/first"
+  if [ -e "$MD_VIEW/ota" ] || [ -L "$MD_VIEW/ota" ]; then
+    rm -rf "$MD_VIEW/ota" && ui_print "Удалено состояние OTA прежней прошивки (/metadata/ota)."
+  fi
+  sync
+  md_close || ui_print "  (не удалось отключить /metadata)"
+else
+  ui_print "  (/metadata не открылся — маркер установки не создан)"
 fi
-sync || unknown "не удалось сохранить маркер установки"
-md_close || unknown "не удалось отключить /metadata после записи маркера"
 
 if ! grep -q "^system$SLOT " $W/parts.txt; then
   ui_print "В super нет разделов слота $SLOT — создаю их рядом с другим слотом."
@@ -404,8 +352,8 @@ ui_print "Группа разделов слота $SLOT: $GROUP"
 HAVE=$(awk -v g=$GROUP -v s=$SLOT '$2 == g && substr($1, length($1) - 1) == s {t += $3} END {printf "%.0f", t}' $W/parts.txt)
 FREE=$(lptools free 2>/dev/null | sed -n 's/^Free space: //p')
 [ -n "$FREE" ] || abort "lptools free не ответил"
-# The live-state gate passed. Count only stale COW extents in this table.
-COW=$(awk '$2 == "cow" {t += $3} END {printf "%.0f", t}' $W/parts.txt)
+# OTA COW partitions are removed below, their space counts as free.
+COW=$(awk '$2 == "cow" || $1 ~ /-cow/ {t += $3} END {printf "%.0f", t}' $W/parts.txt)
 ui_print "Нужно в группе $GROUP: $NEED Б; занято сейчас: $HAVE Б; свободно: $FREE Б (+cow $COW Б)"
 ge "$(awk -v h="$HAVE" -v f="$FREE" -v c="$COW" 'BEGIN {printf "%.0f", h + f + c}')" "$NEED" ||
   abort "не хватает места в super"
@@ -445,7 +393,7 @@ pi_funcs_off() {
   for d in $PIF_DIRS; do rmdir "$d" 2>/dev/null; done
   PIF_MADE=0; PIF_DIRS=
 }
-if [ "$ACTIVE_KIND" = lineage ] && [ "$LOCKED" != 1 ]; then
+if [ "$ACTIVE_KIND" = lineage ] && [ "$KEEP_DATA" = 1 ] && [ "$LOCKED" != 1 ]; then
   mkdir -p $TMP/install/bin
   unzip -o -q "$ZIP" backuptool.sh backuptool.functions -d $TMP/install/bin && chmod 755 $TMP/install/bin/backuptool.sh
   for p in system system_ext product; do blockdev --setrw $BLK/mapper/$p$SLOT 2>/dev/null; done
@@ -474,11 +422,29 @@ fi
 ui_print " "
 ui_print "Запись. Не перезагружайте телефон до конца установки!"
 for m in /system_root /system /system_ext /product /vendor /odm /mnt/system; do umount "$ROOT$m" 2>/dev/null; done
-awk -v g=$GROUP -v s=$SLOT '($2 == g && substr($1, length($1) - 1) == s) || $2 == "cow" {print $1}' $W/parts.txt > $W/existing.txt
+awk -v g=$GROUP -v s=$SLOT '($2 == g && substr($1, length($1) - 1) == s) || $2 == "cow" || $1 ~ /-cow/ {print $1}' $W/parts.txt > $W/existing.txt
 # Logical partitions this zip provides, already renamed to the active slot
 awk '$2 == "logical" {print $1}' $W/images.txt | while read -r n; do target "$n"; done > $W/wanted.txt
+# Snapshot devices of stock OTA updates (*-cow, *-cow-img, *-base, *-src): unmap together with whatever
+# holds them (a snapshot over system_x). TWRP maps every partition in super, *-cow included.
+unmap_dm() {
+  for h in "$1"/holders/*; do
+    [ -r "$h/dm/name" ] && unmap_dm "$ROOT/sys/class/block/${h##*/}"
+  done
+  read -r n < "$1/dm/name" 2>/dev/null && lptools unmap "$n" >/dev/null 2>&1
+}
+for d in "$ROOT"/sys/class/block/dm-*; do
+  [ -r "$d/dm/name" ] || continue
+  read -r n < "$d/dm/name"
+  case "$n" in
+    *-cow*|*_cow*|*-base|*-src|scratch_ota_metadata*) ui_print "  отключаю $n"; unmap_dm "$d" ;;
+  esac
+done
 while read -r p; do
-  lptools unmap "$p" >/dev/null 2>&1 || fail_after_write "не удалось отключить $p (смонтирован?)"
+  case "$p" in
+    *-cow*) lptools unmap "$p" >/dev/null 2>&1 ;;
+    *) lptools unmap "$p" >/dev/null 2>&1 || fail_after_write "не удалось отключить $p (смонтирован?)" ;;
+  esac
 done < $W/existing.txt
 while read -r p; do
   if grep -qx "$p" $W/wanted.txt; then
@@ -559,10 +525,18 @@ else
   dd if=/dev/zero of="$MD" bs=1048576 count=16 2>/dev/null
   mke2fs -F -q -t ext4 -b 4096 $MD >/dev/null 2>&1 || ui_print "  (mke2fs metadata не удался — система отформатирует сама)"
 fi
+# Test builds: boot log on /metadata and an "armed" boot (otherwise bootlog_arm.sh sends it back to TWRP)
+if [ "$TEST_BUILD" = 1 ]; then
+  if md_open rw; then
+    mkdir -p "$MD_VIEW/bootlog" && touch "$MD_VIEW/bootlog/arm" && ui_print "  (тестовая сборка: загрузка взведена)"
+    sync
+    md_close
+  fi
+fi
 sync
 # A successful automatic wipe already erased the marker with metadata.
 if [ "$KEEP_DATA" = 1 ] || [ "$NEED_FORMAT" = 1 ]; then
-  if ! md_open rw || ! rmdir "$MD_VIEW/$MARK" || ! sync || ! md_close; then
+  if ! md_open rw || ! rm -rf "$MD_VIEW/$MARK" || ! sync || ! md_close; then
     ui_print "  (маркер установки в /metadata не удалось удалить)"
   fi
 fi
