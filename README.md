@@ -51,6 +51,7 @@ skipped the fix on a kernel without EROFS, run it in Advanced before trying a re
 |---|---|
 | `device/balmuda/A101BM` | [android_device_balmuda_A101BM](https://github.com/glebn2/android_device_balmuda_A101BM) |
 | `vendor/balmuda` | [proprietary_vendor_balmuda](https://github.com/glebn2/proprietary_vendor_balmuda) |
+| Kernel source (`4.19.325`) | [android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250) (`lineage-24.0`, optional KernelSU-Next: `lineage-24.0-ksu`) |
 | `kernel/balmuda/A101BM` | [LineageOS/android_kernel_motorola_sm7250](https://github.com/LineageOS/android_kernel_motorola_sm7250), UAPI headers only |
 
 This repository has the local manifest, build and signing scripts, and the TWRP installer.
@@ -92,9 +93,11 @@ Signed release:
 
 ## Notes
 
-- Custom-built Linux 4.19.325-cip136 kernel (ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT,
-  `BINDER_FREEZER`, TCP BBR, rebuilt Kyocera tri-LED driver, 4-level ILITEK glove mode).
-  Optional root is provided as a separate `AnyKernel3-ksu-…zip` release asset (KernelSU-Next);
+- Custom-built Linux 4.19.325-cip136 kernel ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250),
+  ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT, `BINDER_FREEZER`, TCP BBR, rebuilt Kyocera tri-LED
+  driver, 4-level ILITEK glove mode).
+  Optional root is provided as a separate `AnyKernel3-ksu-…zip` release asset (KernelSU-Next,
+  branch [`lineage-24.0-ksu`](https://github.com/glebn2/android_kernel_balmuda_sm7250/tree/lineage-24.0-ksu));
   the main ROM remains clean and unrooted.
 - The boot image keeps the stock header version (11.0.0 / 2023-09) so TWRP can decrypt `/data`.
 - SELinux is enforcing; vbmeta verification is disabled.
@@ -163,6 +166,7 @@ EROFS пропустили шаг совместимости, сначала в�
 |---|---|
 | `device/balmuda/A101BM` | [android_device_balmuda_A101BM](https://github.com/glebn2/android_device_balmuda_A101BM) |
 | `vendor/balmuda` | [proprietary_vendor_balmuda](https://github.com/glebn2/proprietary_vendor_balmuda) |
+| Исходники ядра (`4.19.325`) | [android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250) (`lineage-24.0`, опциональный KernelSU-Next: `lineage-24.0-ksu`) |
 | `kernel/balmuda/A101BM` | [LineageOS/android_kernel_motorola_sm7250](https://github.com/LineageOS/android_kernel_motorola_sm7250), только заголовки UAPI |
 
 В этом репозитории — локальный манифест, скрипты сборки и подписи, установщик для TWRP.
@@ -176,10 +180,11 @@ TWRP для BALMUDA Phone: [twrp_device_balmuda_A101BM](https://github.com/glebn
 
 ### Примечания
 
-- Собственное ядро Linux 4.19.325-cip136 (ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT,
-  `BINDER_FREEZER`, TCP BBR, переписанный драйвер RGB-светодиода, 4-уровневый режим перчаток ILITEK).
-  Опциональный root (KernelSU-Next) публикуется отдельным архивом `AnyKernel3-ksu-…zip` в релизах;
-  основная прошивка остаётся чистой (без root).
+- Собственное ядро Linux 4.19.325-cip136 ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250),
+  ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT, `BINDER_FREEZER`, TCP BBR, переписанный драйвер
+  RGB-светодиода, 4-уровневый режим перчаток ILITEK).
+  Опциональный root (KernelSU-Next, ветка [`lineage-24.0-ksu`](https://github.com/glebn2/android_kernel_balmuda_sm7250/tree/lineage-24.0-ksu))
+  публикуется отдельным архивом `AnyKernel3-ksu-…zip` в релизах; основная прошивка остаётся чистой (без root).
 - В заголовке boot-образа сохранена стоковая версия (11.0.0 / 2023-09), чтобы TWRP расшифровывал `/data`.
 - SELinux в режиме enforcing, проверка vbmeta отключена.
 - Turnip (Mesa 26.1, Vulkan 1.3 для Adreno 620) входит в сборку готовым обновляемым графическим драйвером и
