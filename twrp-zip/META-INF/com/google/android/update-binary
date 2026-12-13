@@ -1,14 +1,7 @@
 #!/sbin/sh
-# LineageOS installer for BALMUDA Phone (TWRP). Based on the TWRP-session rollback zip: same rebuild of the
-# qti_dynamic_partitions group in super.
-# Writes to the ACTIVE slot: logical partitions in super (system/system_ext/product/vendor/odm), boot, dtbo,
-# vbmeta, vbmeta_system. recovery (TWRP), bootloaders/firmware and the other slot are left alone.
-# Data: kept for recognized LineageOS (or after an interrupted install of this zip); anything else is a
-# first install over stock and is overwritten. Leftovers of stock OTA updates (*-cow partitions and their
-# device-mapper devices, /metadata/ota) are removed as part of the overwrite, never a reason to stop.
-# Logical partitions stay mapped at the end (/dev/block/mapper/*), so GApps/Magisk can be flashed right away.
-# Images are stored as 128 MiB chunks named after slot b (system_b.000 ...), written to the active slot.
-# TWRP args: $1 API version, $2 console fd, $3 zip path.
+# LineageOS installer for BALMUDA Phone (TWRP). Writes the active slot: logical partitions in super,
+# boot, dtbo, vbmeta and vbmeta_system. Data is kept when LineageOS is already installed, otherwise wiped.
+# Arguments: $1 API version, $2 console fd, $3 zip path.
 
 OUTFD=$2
 ZIP=$3
@@ -29,15 +22,15 @@ ui_print() {
 }
 abort() {
   ui_print " "
-  ui_print "СТОП: $*"
+  ui_print "ABORT: $*"
   exit 1
 }
 # Failure after writing started: the system will not boot, TWRP is intact.
 fail_after_write() {
   ui_print " "
-  ui_print "ОШИБКА: $*"
-  ui_print "Запись прервана. TWRP не тронут. Не форматируйте данные."
-  ui_print "Установите этот zip ещё раз — он продолжит с тем же решением по данным."
+  ui_print "ERROR: $*"
+  ui_print "Write interrupted. TWRP is intact. Do not format data."
+  ui_print "Flash this zip again — it will resume with the same data decision."
   exit 1
 }
 # TWRP sh (mksh) arithmetic is 32-bit while sizes exceed 2^31: sums and comparisons go through awk
@@ -53,7 +46,7 @@ stream() {
 # Image name in the zip (slot b) -> partition of the active slot
 target() { echo "${1%_b}$SLOT"; }
 
-W=$(mktemp -d "$TMP/lineage-install.XXXXXX") || abort "не удалось создать временный каталог"
+W=$(mktemp -d "$TMP/lineage-install.XXXXXX") || abort "failed to create temporary directory"
 MD_OWN=0
 SYS_OWN=0
 cleanup() {
@@ -66,14 +59,13 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-unzip -qp "$ZIP" install.prop > $W/install.prop || abort "нет install.prop в zip"
-unzip -qp "$ZIP" images.txt > $W/images.txt || abort "нет images.txt в zip"
+unzip -qp "$ZIP" install.prop > $W/install.prop || abort "missing install.prop in zip"
+unzip -qp "$ZIP" images.txt > $W/images.txt || abort "missing images.txt in zip"
 VERSION=$(grep '^version=' $W/install.prop | cut -d= -f2)
 SUPER_SIZE=$(grep '^super_size=' $W/install.prop | cut -d= -f2)
-TEST_BUILD=$(grep '^test_build=' $W/install.prop | cut -d= -f2)
 
 ui_print "==============================================="
-ui_print " LineageOS $VERSION для BALMUDA Phone"
+ui_print " LineageOS $VERSION for BALMUDA Phone"
 ui_print "==============================================="
 
 # --- 1. Checks (before any write) ---
@@ -81,20 +73,20 @@ SLOT=$(getprop ro.boot.slot_suffix)
 case "$SLOT" in
   _a) SLOTNUM=0; OTHER=_b ;;
   _b) SLOTNUM=1; OTHER=_a ;;
-  *) abort "не удалось определить активный слот (ro.boot.slot_suffix='$SLOT')" ;;
+  *) abort "failed to detect active slot (ro.boot.slot_suffix='$SLOT')" ;;
 esac
-ui_print "Установка в активный слот $SLOT"
+ui_print "Installing to active slot $SLOT"
 
 # The model is not checked via ro.product.device: TWRP is shared by all BALMUDA Phones and always reports
 # the code name. A different phone is rejected by the super size check below.
 SUPER=$(readlink -f "$BLK/by-name/super")
-is_block "$SUPER" || abort "нет раздела super"
+is_block "$SUPER" || abort "super partition not found"
 SZ=$(blockdev --getsize64 "$SUPER")
-[ "$SZ" = "$SUPER_SIZE" ] || abort "размер super $SZ, ожидается $SUPER_SIZE — это не BALMUDA Phone?"
+[ "$SZ" = "$SUPER_SIZE" ] || abort "super size is $SZ, expected $SUPER_SIZE — is this a BALMUDA Phone?"
 for p in boot$SLOT dtbo$SLOT vbmeta$SLOT vbmeta_system$SLOT userdata metadata; do
-  is_block "$BLK/by-name/$p" || abort "нет раздела $p"
+  is_block "$BLK/by-name/$p" || abort "partition $p not found"
 done
-command -v lptools >/dev/null && command -v lpdump >/dev/null || abort "в этом recovery нет lptools/lpdump — нужен TWRP для BALMUDA Phone"
+command -v lptools >/dev/null && command -v lpdump >/dev/null || abort "lptools/lpdump missing in this recovery — use TWRP for BALMUDA Phone"
 
 # Locked bootloader (AVB yellow/green): ABL boots only images signed with the enrolled AVB key, and dm-verity
 # rejects any change to system/product after signing. So: the zip's vbmeta must carry the same key as the
@@ -113,22 +105,22 @@ avbkey() {
   dd if="$1" bs=1 skip=$((256 + a + o)) count="$n" 2>/dev/null | sha256sum | cut -d' ' -f1
 }
 if [ "$LOCKED" = 1 ]; then
-  ui_print "Загрузчик заблокирован (AVB $(getprop ro.boot.verifiedbootstate))."
+  ui_print "Bootloader is locked (AVB $(getprop ro.boot.verifiedbootstate))."
   head -c 65536 $BLK/by-name/vbmeta$SLOT > $W/vbmeta.cur
   unzip -qp "$ZIP" vbmeta_b.000 > $W/vbmeta.new
-  CURKEY=$(avbkey $W/vbmeta.cur) || abort "не удалось прочитать ключ AVB с телефона"
-  NEWKEY=$(avbkey $W/vbmeta.new) || abort "в zip нет подписанного vbmeta"
-  [ "$CURKEY" = "$NEWKEY" ] || abort "zip подписан другим ключом AVB, с заблокированным загрузчиком телефон не загрузится. Нужна сборка, подписанная вашим ключом, или разблокированный загрузчик."
-  ui_print "  ключ AVB совпадает: ${NEWKEY%${NEWKEY#????????????????}}..."
+  CURKEY=$(avbkey $W/vbmeta.cur) || abort "failed to read AVB key from device"
+  NEWKEY=$(avbkey $W/vbmeta.new) || abort "zip does not contain a signed vbmeta"
+  [ "$CURKEY" = "$NEWKEY" ] || abort "zip is signed with a different AVB key; device will not boot with a locked bootloader. Use a build signed with your key or unlock the bootloader."
+  ui_print "  AVB key matches: ${NEWKEY%${NEWKEY#????????????????}}..."
 fi
 
-unknown() { abort "ошибка чтения ($*). Ничего не записано."; }
+unknown() { abort "read error ($*). Nothing was written."; }
 
 # Read all on-disk metadata slots, including the extra liblp table on this device.
 # Snapshot/merge state in them is ignored: the slot is overwritten and OTA leftovers are removed below.
 read_lp() {
-  lpdump --slot="$1" > "$W/lp.$1" 2>> "$TMP/recovery.log" || unknown "lpdump, таблица $1"
-  : > "$W/names.$1" || unknown "список разделов super"
+  lpdump --slot="$1" > "$W/lp.$1" 2>> "$TMP/recovery.log" || unknown "lpdump, slot $1"
+  : > "$W/names.$1" || unknown "super partition list"
   awk -v names="$W/names.$1" '
     /^Header flags:/ { if (NF != 3 || $3 !~ /^(none|virtual_ab_device)$/) bad=1 }
     /^Partition table:$/ { if (++part != 1 || block || group) bad=1; next }
@@ -147,22 +139,22 @@ read_lp() {
       if (bad || !part || !block || !group || parts != groups || parts != attrs || parts != extents) exit 1
     }
   ' "$W/lp.$1"
-  [ $? = 0 ] || unknown "формат lpdump, таблица $1"
+  [ $? = 0 ] || unknown "lpdump format, slot $1"
 }
 read_lp 0
 LP_COUNT=$(awk '/^Metadata slot count:/ {print $4}' "$W/lp.0")
-case "$LP_COUNT" in 2|3) ;; *) unknown "число таблиц super";; esac
+case "$LP_COUNT" in 2|3) ;; *) unknown "super metadata slot count";; esac
 read_lp 1
 # A third metadata slot (count 3, Virtual A/B layout) is unused on device: lpdump cannot read it
 # (system/extras/partition_tools/lpdump.cc dumps 2 slots on Android).
 [ "$(awk '/^Metadata slot count:/ {print $4}' "$W/lp.1")" = "$LP_COUNT" ] ||
-  unknown "разное число таблиц super"
-cp "$W/lp.$SLOTNUM" "$W/lpdump.txt" || unknown "копия lpdump"
+  unknown "mismatched super metadata slot count"
+cp "$W/lp.$SLOTNUM" "$W/lpdump.txt" || unknown "lpdump copy"
 
 # Reuse /metadata only when mountinfo identifies the actual ext4 block device.
 # Without an existing mount, inspect a clean ext4 filesystem without journal replay.
-MD_REAL=$(readlink -f "$MD") || unknown "устройство metadata"
-read -r MD_NO < "$ROOT/sys/class/block/${MD_REAL##*/}/dev" || unknown "номер устройства metadata"
+MD_REAL=$(readlink -f "$MD") || unknown "metadata block device"
+read -r MD_NO < "$ROOT/sys/class/block/${MD_REAL##*/}/dev" || unknown "metadata device number"
 md_open() {
   opts=$(awk -v m="$META" -v d="$MD_NO" '
     $5 == m {
@@ -208,7 +200,7 @@ PENDING=0
 if md_open ro; then
   [ -d "$MD_VIEW/$MARK" ] && PENDING=1
   [ -d "$MD_VIEW/$MARK/first" ] && PENDING=2
-  md_close || ui_print "  (не удалось отключить проверочный /metadata)"
+  md_close || ui_print "  (failed to unmount temporary /metadata)"
 fi
 
 inspect_system() {
@@ -255,9 +247,9 @@ inspect_system() {
   if [ "$1" = "$SLOT" ] && [ "$LOCKED" = 1 ]; then
     EXTRA=$(ls $W/sys/system/addon.d/*.sh 2>/dev/null | grep -v '/50-lineage.sh$')
   fi
-  umount "$W/sys" || unknown "не удалось отключить проверочный system$1"
+  umount "$W/sys" || unknown "failed to unmount temporary system$1"
   SYS_OWN=0
-  [ -z "$EXTRA" ] || abort "в системе дополнения из zip (addon.d: $(echo $EXTRA | sed 's|[^ ]*/||g')). С заблокированным загрузчиком их нельзя перенести: изменённый system не пройдёт проверку. Нужна сборка с ними внутри или разблокированный загрузчик."
+  [ -z "$EXTRA" ] || abort "system has third-party addons (addon.d: $(echo $EXTRA | sed 's|[^ ]*/||g')). They cannot be preserved with a locked bootloader because a modified system fails verification. Use a build with them included or unlock the bootloader."
 }
 inspect_system "$SLOT"
 ACTIVE_KIND=$KIND
@@ -269,15 +261,15 @@ fi
 KEEP_DATA=0
 UNREAD=0
 case "$ACTIVE_KIND:$PEER_KIND:$PENDING" in
-  *:*:2) ui_print "Предыдущая первая установка этого zip была прервана — повторяю её." ;;
+  *:*:2) ui_print "Previous first installation of this zip was interrupted — retrying." ;;
   lineage:*:*|*:lineage:*)
     KEEP_DATA=1
-    ui_print "Сейчас установлена LineageOS — обновление, данные сохраняются." ;;
+    ui_print "LineageOS detected — updating, preserving data." ;;
   *:*:1)
     KEEP_DATA=1
-    ui_print "Предыдущая установка этого zip была прервана — повторяю, данные сохраняются."
-    ui_print "(Если это была первая установка поверх стока — в конце сделайте Format Data.)" ;;
-  *) ui_print "system$SLOT: $ACTIVE_KIND, system$OTHER: $PEER_KIND — перезаписываю."
+    ui_print "Previous installation of this zip was interrupted — retrying, preserving data."
+    ui_print "(If that was a first install over stock — run Format Data afterwards.)" ;;
+  *) ui_print "system$SLOT: $ACTIVE_KIND, system$OTHER: $PEER_KIND — overwriting."
     # A system TWRP cannot read might still be LineageOS: install, but leave data to Format Data.
     case "$ACTIVE_KIND:$PEER_KIND" in *unknown*) UNREAD=1 ;; esac ;;
 esac
@@ -288,13 +280,13 @@ if [ "$KEEP_DATA" != 1 ]; then
   zip_path=$(readlink -f "$ZIP" 2>/dev/null || printf '%s\n' "$ZIP")
   if [ "$UNREAD" = 1 ]; then
     NEED_FORMAT=1
-    ui_print "Текущую систему не удалось прочитать — данные НЕ стираются,"
-    ui_print "в конце нужен Wipe -> Format Data."
+    ui_print "Could not read current system — data is NOT wiped now,"
+    ui_print "run Wipe -> Format Data at the end."
   else case "${zip_path#"$ROOT"}" in
     /data/*|/sdcard/*|/storage/*|/mnt/runtime/*) NEED_FORMAT=1
-      ui_print "Сейчас не LineageOS — первая установка. zip лежит во внутренней памяти:"
-      ui_print "данные НЕ стираются сейчас — в конце нужен Wipe -> Format Data." ;;
-    *) ui_print "Сейчас не LineageOS — первая установка: данные будут СТЁРТЫ." ;;
+      ui_print "Not LineageOS — first install. Zip is in internal storage:"
+      ui_print "data is NOT wiped now — run Wipe -> Format Data at the end." ;;
+    *) ui_print "Not LineageOS — first install: data will be WIPED." ;;
   esac; fi
 fi
 
@@ -314,49 +306,49 @@ awk '/^  Name:/ {n=$2} / linear / {s[n] += $3 - $1 + 1} /^  Group:/ {g[n]=$2}
 # so the result is judged by lpdump, and a run interrupted halfway (system$SLOT present, limit not lifted)
 # is finished by the group check below.
 reparts() {
-  lpdump --slot=$SLOTNUM > $W/lpdump.txt 2>&1 || abort "lpdump не прочитал super"
+  lpdump --slot=$SLOTNUM > $W/lpdump.txt 2>&1 || abort "lpdump failed to read super"
   awk '/^  Name:/ {n=$2} / linear / {s[n] += $3 - $1 + 1} /^  Group:/ {g[n]=$2}
        END {for (k in g) printf "%s %s %.0f\n", k, g[k], s[k] * 512}' $W/lpdump.txt > $W/parts.txt
 }
 # Persist the retry marker before even a size-zero create or group-limit change, and drop the OTA state
 # of the firmware being overwritten (else first-stage init may try to apply a stock snapshot).
 if md_open rw; then
-  [ -d "$MD_VIEW/$MARK" ] || mkdir "$MD_VIEW/$MARK" || ui_print "  (не удалось создать маркер установки)"
+  [ -d "$MD_VIEW/$MARK" ] || mkdir "$MD_VIEW/$MARK" || ui_print "  (failed to create install marker)"
   [ "$KEEP_DATA" = 1 ] || mkdir -p "$MD_VIEW/$MARK/first"
   if [ -e "$MD_VIEW/ota" ] || [ -L "$MD_VIEW/ota" ]; then
-    rm -rf "$MD_VIEW/ota" && ui_print "Удалено состояние OTA прежней прошивки (/metadata/ota)."
+    rm -rf "$MD_VIEW/ota" && ui_print "Removed previous firmware OTA state (/metadata/ota)."
   fi
   sync
-  md_close || ui_print "  (не удалось отключить /metadata)"
+  md_close || ui_print "  (failed to unmount /metadata)"
 else
-  ui_print "  (/metadata не открылся — маркер установки не создан)"
+  ui_print "  (could not open /metadata — install marker not created)"
 fi
 
 if ! grep -q "^system$SLOT " $W/parts.txt; then
-  ui_print "В super нет разделов слота $SLOT — создаю их рядом с другим слотом."
+  ui_print "No partitions for slot $SLOT in super — creating them alongside the other slot."
   lptools create system$SLOT 0 >> $TMP/recovery.log 2>&1
   reparts
-  grep -q "^system$SLOT " $W/parts.txt || abort "lptools create system$SLOT не сработал"
+  grep -q "^system$SLOT " $W/parts.txt || abort "lptools create system$SLOT failed"
 fi
 GROUP=$(awk -v p=system$SLOT '$1 == p {print $2}' $W/parts.txt)
-[ -n "$GROUP" ] || abort "в super нет system$SLOT — неожиданная разметка, установка прервана"
+[ -n "$GROUP" ] || abort "system$SLOT not found in super — unexpected partition layout, aborted"
 # The group also holds the other slot's partitions: lift its size limit so both slots fit
 if awk -v g=$GROUP -v s=$SLOT '$2 == g && substr($1, length($1) - 1) != s {f = 1} END {exit !f}' $W/parts.txt &&
    ! awk -v g=$GROUP '/^  Name:/ {n=$2} /^  Maximum size:/ && n == g {exit $3 != 0}' $W/lpdump.txt; then
-  ui_print "Группа $GROUP общая с другим слотом — снимаю лимит её размера."
-  lptools unlimited-group >> $TMP/recovery.log 2>&1 || abort "lptools unlimited-group"
+  ui_print "Group $GROUP is shared with the other slot — lifting its size limit."
+  lptools unlimited-group >> $TMP/recovery.log 2>&1 || abort "lptools unlimited-group failed"
   reparts
 fi
-ui_print "Группа разделов слота $SLOT: $GROUP"
+ui_print "Partition group for slot $SLOT: $GROUP"
 # Only this slot's partitions count (and get rebuilt): the other slot may share the group
 HAVE=$(awk -v g=$GROUP -v s=$SLOT '$2 == g && substr($1, length($1) - 1) == s {t += $3} END {printf "%.0f", t}' $W/parts.txt)
 FREE=$(lptools free 2>/dev/null | sed -n 's/^Free space: //p')
-[ -n "$FREE" ] || abort "lptools free не ответил"
+[ -n "$FREE" ] || abort "lptools free failed"
 # OTA COW partitions are removed below, their space counts as free.
 COW=$(awk '$2 == "cow" || $1 ~ /-cow/ {t += $3} END {printf "%.0f", t}' $W/parts.txt)
-ui_print "Нужно в группе $GROUP: $NEED Б; занято сейчас: $HAVE Б; свободно: $FREE Б (+cow $COW Б)"
+ui_print "Required in $GROUP: $NEED B; currently used: $HAVE B; free: $FREE B (+cow $COW B)"
 ge "$(awk -v h="$HAVE" -v f="$FREE" -v c="$COW" 'BEGIN {printf "%.0f", h + f + c}')" "$NEED" ||
-  abort "не хватает места в super"
+  abort "not enough space in super"
 
 # --- 1b. Update: back up addons (addon.d — GApps, Magisk, ...) from the current system (unlocked only) ---
 # backuptool.sh/.functions are LineageOS's own (vendor/lineage/prebuilt/common/bin) in "A-only" mode:
@@ -371,7 +363,7 @@ mount_pe() {
   for p in product system_ext; do
     umount "$ROOT/$p" 2>/dev/null; mkdir -p "$ROOT/$p"
     blockdev --setrw $BLK/mapper/$p$SLOT 2>/dev/null
-    mount -o rw "$BLK/mapper/$p$SLOT" "$ROOT/$p" 2>/dev/null || ui_print "  (не смонтирован /$p)"
+    mount -o rw "$BLK/mapper/$p$SLOT" "$ROOT/$p" 2>/dev/null || ui_print "  (failed to mount /$p)"
   done
 }
 umount_pe() { for p in product system_ext; do umount "$ROOT/$p" 2>/dev/null; done; }
@@ -399,11 +391,11 @@ if [ "$ACTIVE_KIND" = lineage ] && [ "$KEEP_DATA" = 1 ] && [ "$LOCKED" != 1 ]; t
   for p in system system_ext product; do blockdev --setrw $BLK/mapper/$p$SLOT 2>/dev/null; done
   for m in /system_root /system /system_ext /product /mnt/system; do umount "$ROOT$m" 2>/dev/null; done
   if [ -x $TMP/install/bin/backuptool.sh ]; then
-    ui_print "Сохранение дополнений (addon.d)..."
+    ui_print "Backing up addons (addon.d)..."
     mount_pe; pi_funcs_on
     sh $TMP/install/bin/backuptool.sh backup $BLK/mapper/system$SLOT ext4 >> $TMP/recovery.log 2>&1 && ADDON=1
     pi_funcs_off; umount_pe
-    [ -d $TMP/backupdir ] && ui_print "  сохранено: $(du -sm $TMP/backupdir | cut -f1) МБ" || ui_print "  (addon.d: нечего сохранять)"
+    [ -d $TMP/backupdir ] && ui_print "  backed up: $(du -sm $TMP/backupdir | cut -f1) MB" || ui_print "  (addon.d: nothing to back up)"
   fi
   rm -rf $GMSBK; mkdir -p $W/pr
   if mount -o ro $BLK/mapper/product$SLOT $W/pr 2>/dev/null; then
@@ -412,7 +404,7 @@ if [ "$ACTIVE_KIND" = lineage ] && [ "$KEEP_DATA" = 1 ] && [ "$LOCKED" != 1 ]; t
       cp -a $W/pr/priv-app/PrebuiltGmsCore* $GMSBK/priv-app/
       cp -a $W/pr/etc/permissions/privapp_allowlist_com.google.android.gmssystem.xml $GMSBK/etc/permissions/ 2>/dev/null
       cp -a $W/pr/etc/sysconfig/preinstalled_packages_com.google.android.gmssystem.xml $GMSBK/etc/sysconfig/ 2>/dev/null
-      ui_print "  Play services (GMS fix) сохранены"
+      ui_print "  Play services (GMS fix) backed up"
     fi
     umount $W/pr
   fi
@@ -420,7 +412,7 @@ fi
 
 # --- 2. Rebuild the active slot's partitions in super ---
 ui_print " "
-ui_print "Запись. Не перезагружайте телефон до конца установки!"
+ui_print "Writing images. Do NOT reboot until installation completes!"
 for m in /system_root /system /system_ext /product /vendor /odm /mnt/system; do umount "$ROOT$m" 2>/dev/null; done
 awk -v g=$GROUP -v s=$SLOT '($2 == g && substr($1, length($1) - 1) == s) || $2 == "cow" || $1 ~ /-cow/ {print $1}' $W/parts.txt > $W/existing.txt
 # Logical partitions this zip provides, already renamed to the active slot
@@ -437,20 +429,20 @@ for d in "$ROOT"/sys/class/block/dm-*; do
   [ -r "$d/dm/name" ] || continue
   read -r n < "$d/dm/name"
   case "$n" in
-    *-cow*|*_cow*|*-base|*-src|scratch_ota_metadata*) ui_print "  отключаю $n"; unmap_dm "$d" ;;
+    *-cow*|*_cow*|*-base|*-src|scratch_ota_metadata*) ui_print "  unmapping $n"; unmap_dm "$d" ;;
   esac
 done
 while read -r p; do
   case "$p" in
     *-cow*) lptools unmap "$p" >/dev/null 2>&1 ;;
-    *) lptools unmap "$p" >/dev/null 2>&1 || fail_after_write "не удалось отключить $p (смонтирован?)" ;;
+    *) lptools unmap "$p" >/dev/null 2>&1 || fail_after_write "failed to unmap $p (still mounted?)" ;;
   esac
 done < $W/existing.txt
 while read -r p; do
   if grep -qx "$p" $W/wanted.txt; then
     lptools resize "$p" 0 >/dev/null 2>&1 || fail_after_write "lptools resize $p 0"
   else
-    ui_print "  удаляю $p"
+    ui_print "  removing $p"
     lptools remove "$p" >/dev/null 2>&1 || fail_after_write "lptools remove $p"
   fi
 done < $W/existing.txt
@@ -472,22 +464,22 @@ while read -r name kind size sha chunks; do
   if [ "$kind" = logical ]; then dev=$BLK/mapper/$part; else dev=$BLK/by-name/$part; fi
   i=0
   while ! is_block "$dev" && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
-  is_block "$dev" || fail_after_write "нет устройства $dev"
-  ge "$(blockdev --getsize64 "$dev")" "$size" || fail_after_write "$dev меньше образа $name"
-  ui_print "  $part ($size Б)..."
-  stream "$name" "$chunks" | dd of="$dev" bs=1048576 2>/dev/null || fail_after_write "запись $part"
+  is_block "$dev" || fail_after_write "block device $dev not found"
+  ge "$(blockdev --getsize64 "$dev")" "$size" || fail_after_write "$dev is smaller than image $name"
+  ui_print "  $part ($size B)..."
+  stream "$name" "$chunks" | dd of="$dev" bs=1048576 2>/dev/null || fail_after_write "writing $part"
   sync
   got=$(head -c "$size" "$dev" | sha256sum | cut -d' ' -f1)
-  [ "$got" = "$sha" ] || fail_after_write "проверка записанного $part: sha256 не совпал (повреждён zip или сбой записи)"
+  [ "$got" = "$sha" ] || fail_after_write "verification failed for $part: sha256 mismatch (corrupt zip or write error)"
 done < $W/images.txt
 
 # --- 3b. Update: restore addons into the new system ---
 if [ "$ADDON" = 1 ]; then
-  ui_print "Восстановление дополнений (addon.d)..."
+  ui_print "Restoring addons (addon.d)..."
   for p in system system_ext product; do blockdev --setrw $BLK/mapper/$p$SLOT 2>/dev/null; done
   mount_pe; pi_funcs_on
   sh $TMP/install/bin/backuptool.sh restore $BLK/mapper/system$SLOT ext4 >> $TMP/recovery.log 2>&1 ||
-    ui_print "  (восстановление addon.d с ошибкой — поставьте GApps заново)"
+    ui_print "  (addon.d restore failed — re-flash GApps)"
   pi_funcs_off; umount_pe
 fi
 if [ -d $GMSBK/priv-app ]; then
@@ -498,63 +490,55 @@ if [ -d $GMSBK/priv-app ]; then
     cp -a $GMSBK/priv-app/* $W/pr/priv-app/ && cp -a $GMSBK/etc/permissions/* $W/pr/etc/permissions/ 2>/dev/null
     cp -a $GMSBK/etc/sysconfig/* $W/pr/etc/sysconfig/ 2>/dev/null
     sync; umount $W/pr
-    ui_print "  Play services восстановлены"
+    ui_print "  Play services restored"
   else
-    ui_print "  (не удалось вернуть Play services — поставьте GApps заново)"
+    ui_print "  (failed to restore Play services — re-flash GApps)"
   fi
   rm -rf $GMSBK
 fi
 
 # --- 4. Keep the active slot active and "successful", otherwise ABL may switch slots after failed boots ---
-bootctl set-active-boot-slot $SLOTNUM >> $TMP/recovery.log 2>&1 || ui_print "  (bootctl set-active-boot-slot не сработал: $(bootctl set-active-boot-slot $SLOTNUM 2>&1 | head -n 1))"
-bootctl mark-boot-successful >> $TMP/recovery.log 2>&1 || ui_print "  (bootctl mark-boot-successful не сработал: $(bootctl mark-boot-successful 2>&1 | head -n 1))"
+bootctl set-active-boot-slot $SLOTNUM >> $TMP/recovery.log 2>&1 || ui_print "  (bootctl set-active-boot-slot failed: $(bootctl set-active-boot-slot $SLOTNUM 2>&1 | head -n 1))"
+bootctl mark-boot-successful >> $TMP/recovery.log 2>&1 || ui_print "  (bootctl mark-boot-successful failed: $(bootctl mark-boot-successful 2>&1 | head -n 1))"
 
 # --- 5. Data ---
 if [ "$KEEP_DATA" = 1 ]; then
-  ui_print "Данные сохранены."
+  ui_print "Data preserved."
 elif [ "$NEED_FORMAT" = 1 ]; then
-  ui_print "Данные не тронуты (будет Format Data)."
+  ui_print "Data left untouched (Format Data required)."
 else
-  ui_print "Стирание данных (userdata, metadata)..."
+  ui_print "Wiping data (userdata, metadata)..."
   for m in /sdcard /data /metadata; do umount "$ROOT$m" 2>/dev/null; done
   awk -v d="$MD_NO" -v r="$ROOT" '
     $3 == d || $5 == r "/sdcard" || $5 == r "/data" || index($5, r "/data/") == 1 { found=1 }
     END { exit found }
-  ' "$MOUNTS" || fail_after_write "/data или metadata всё ещё смонтирован"
-  dd if=/dev/zero of="$BLK/by-name/userdata" bs=1048576 count=16 2>/dev/null || fail_after_write "стирание userdata"
+  ' "$MOUNTS" || fail_after_write "/data or /metadata is still mounted"
+  dd if=/dev/zero of="$BLK/by-name/userdata" bs=1048576 count=16 2>/dev/null || fail_after_write "wiping userdata"
   dd if=/dev/zero of="$MD" bs=1048576 count=16 2>/dev/null
-  mke2fs -F -q -t ext4 -b 4096 $MD >/dev/null 2>&1 || ui_print "  (mke2fs metadata не удался — система отформатирует сама)"
-fi
-# Test builds: boot log on /metadata and an "armed" boot (otherwise bootlog_arm.sh sends it back to TWRP)
-if [ "$TEST_BUILD" = 1 ]; then
-  if md_open rw; then
-    mkdir -p "$MD_VIEW/bootlog" && touch "$MD_VIEW/bootlog/arm" && ui_print "  (тестовая сборка: загрузка взведена)"
-    sync
-    md_close
-  fi
+  mke2fs -F -q -t ext4 -b 4096 $MD >/dev/null 2>&1 || ui_print "  (mke2fs metadata failed — system will format it on boot)"
 fi
 sync
 # A successful automatic wipe already erased the marker with metadata.
 if [ "$KEEP_DATA" = 1 ] || [ "$NEED_FORMAT" = 1 ]; then
   if ! md_open rw || ! rm -rf "$MD_VIEW/$MARK" || ! sync || ! md_close; then
-    ui_print "  (маркер установки в /metadata не удалось удалить)"
+    ui_print "  (failed to remove install marker in /metadata)"
   fi
 fi
 
 ui_print " "
 if [ "$LOCKED" = 1 ]; then
-  ui_print "Готово. Загрузчик заблокирован: НЕ устанавливайте после этого"
-  ui_print "GApps / Magisk / другие zip — система не загрузится."
+  ui_print "Done. Bootloader is locked: do NOT flash"
+  ui_print "GApps / Magisk / other zips afterwards — the device will not boot."
 else
-  ui_print "Готово. Теперь можно сразу установить GApps / Magisk."
+  ui_print "Done. You can flash GApps / Magisk right now."
 fi
 if [ "$NEED_FORMAT" = 1 ]; then
   ui_print " "
-  ui_print "!!! ПЕРВАЯ УСТАНОВКА: после GApps/Magisk обязательно"
-  ui_print "!!! Wipe -> Format Data (ввести yes), и только потом"
-  ui_print "!!! Перезагрузка -> Система. Без этого LineageOS не загрузится."
+  ui_print "!!! FIRST INSTALL: after GApps/Magisk you MUST run"
+  ui_print "!!! Wipe -> Format Data (type yes), and only then"
+  ui_print "!!! Reboot -> System. LineageOS will not boot without it."
 else
-  ui_print "Затем Перезагрузка -> Система. Первая загрузка — до нескольких минут."
-  [ "$KEEP_DATA" = 1 ] || ui_print "Ошибки монтирования /data в TWRP после стирания — это нормально."
+  ui_print "Then Reboot -> System. First boot may take a few minutes."
+  [ "$KEEP_DATA" = 1 ] || ui_print "Errors mounting /data in TWRP after wiping are normal."
 fi
 exit 0

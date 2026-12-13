@@ -92,8 +92,10 @@ Signed release:
 
 ## Notes
 
-- Stock Kyocera 4.19 kernel, DTB, DTBO and modules. The patches make the BPF and kernel version
-  checks of Android 17 non-fatal on 4.19.
+- Custom-built Linux 4.19.325-cip136 kernel (ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT,
+  `BINDER_FREEZER`, TCP BBR, rebuilt Kyocera tri-LED driver, 4-level ILITEK glove mode).
+  Optional root is provided as a separate `AnyKernel3-ksu-…zip` release asset (KernelSU-Next);
+  the main ROM remains clean and unrooted.
 - The boot image keeps the stock header version (11.0.0 / 2023-09) so TWRP can decrypt `/data`.
 - SELinux is enforcing; vbmeta verification is disabled.
 - Turnip (Mesa 26.1, Vulkan 1.3 for Adreno 620) ships as a prebuilt updatable graphics driver, used only
@@ -174,8 +176,10 @@ TWRP для BALMUDA Phone: [twrp_device_balmuda_A101BM](https://github.com/glebn
 
 ### Примечания
 
-- Штатное ядро Kyocera 4.19, DTB, DTBO и модули. Патчи делают проверки BPF и версии ядра в Android 17
-  нефатальными на 4.19.
+- Собственное ядро Linux 4.19.325-cip136 (ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT,
+  `BINDER_FREEZER`, TCP BBR, переписанный драйвер RGB-светодиода, 4-уровневый режим перчаток ILITEK).
+  Опциональный root (KernelSU-Next) публикуется отдельным архивом `AnyKernel3-ksu-…zip` в релизах;
+  основная прошивка остаётся чистой (без root).
 - В заголовке boot-образа сохранена стоковая версия (11.0.0 / 2023-09), чтобы TWRP расшифровывал `/data`.
 - SELinux в режиме enforcing, проверка vbmeta отключена.
 - Turnip (Mesa 26.1, Vulkan 1.3 для Adreno 620) входит в сборку готовым обновляемым графическим драйвером и
