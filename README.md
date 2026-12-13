@@ -26,18 +26,24 @@ TWRP image: [twrp_device_balmuda_A101BM releases](https://github.com/glebn2/twrp
 
 3. In TWRP: Install → the `…-TWRP.zip`. It writes the active slot; the other slot keeps stock
    until the first update.
-4. First install over stock wipes data:
-   - zip copied to internal storage: after the zip (and GApps, if any) do Wipe → Format Data, type
-     `yes`, then reboot;
-   - zip from `adb sideload` or USB-OTG: the zip wipes data itself.
-5. Reboot → System.
+4. **Optional Google apps.** Before starting Android, install the MindTheGapps 17 arm64 ZIP.
+   With [TWRP 20261213](https://github.com/glebn2/twrp_device_balmuda_A101BM/releases/tag/twrp-3.7.1-20261213)
+   or later, choose the next step based on the Android kernel.
+   - **LineageOS 24.0-20261129 or another kernel without EROFS:** open **Advanced → GApps compatibility fix** and swipe to confirm.
+   - **Working native GMS APEX support (including v7 and v9):** skip the fix.
+5. **First install over stock erases data.** If the ROM ZIP was on internal storage, choose
+   Wipe → Format Data after installing the ZIPs, then type `yes`. A ROM installed from
+   ADB sideload or USB OTG formats data automatically.
+6. Reboot → System. The October TWRP still converts GApps automatically on this path.
+   For native GMS APEX on that older recovery, use `adb reboot` or update TWRP first.
 
 Updates: Settings → System → System updates (A/B, installs into the other slot, data kept, TWRP stays).
 A newer `…-TWRP.zip` can also be installed from TWRP over LineageOS; data is kept.
 
-GApps and Magisk survive OTA updates from 24.0-test6 on: the build keeps the Play services that TWRP
-moved out of the MindTheGapps APEX. If Play services crash after an update anyway: TWRP → Install →
-MindTheGapps → Reboot → System.
+OTA updates preserve GApps and Magisk from 24.0-test6 onward, including previously
+extracted Play services. Leave working GApps in place. Reinstalling MindTheGapps over
+an extracted installation can leave both the APK and the APEX on the phone. If you
+skipped the fix on a kernel without EROFS, run it in Advanced before trying a reinstall.
 
 ## Repositories
 
@@ -129,18 +135,25 @@ their respective owners.
 
 3. В TWRP: Install → `…-TWRP.zip`. Пишется активный слот, второй остаётся стоковым до первого
    обновления.
-4. Первая установка поверх стока стирает данные:
-   - zip во внутренней памяти — после него (и GApps, если нужны) Wipe → Format Data, ввести `yes`,
-     затем перезагрузка;
-   - zip через `adb sideload` или USB-OTG — данные стирает сам zip.
-5. Reboot → System.
+4. **Если нужны сервисы Google**, до запуска Android установите ZIP MindTheGapps 17 arm64.
+   В [TWRP от 13 декабря 2026 года](https://github.com/glebn2/twrp_device_balmuda_A101BM/releases/tag/twrp-3.7.1-20261213)
+   и новее следующий шаг зависит от ядра Android.
+   - **LineageOS 24.0-20261129 и другие ядра без EROFS.** Откройте **Дополнительно → Совместимость GApps**
+     (Advanced → GApps compatibility fix) и подтвердите действие свайпом.
+   - **Ядро с работающим нативным GMS APEX, включая v7 и v9.** Пропустите этот шаг.
+5. **Первая установка поверх стока стирает данные.** Если ZIP прошивки во внутренней
+   памяти, после установки всех ZIP выберите Wipe → Format Data и введите `yes`.
+   При установке прошивки через ADB sideload или USB OTG установщик форматирует данные сам.
+6. Reboot → System. Октябрьский TWRP при таком выходе автоматически распаковывает GApps.
+   Чтобы сохранить нативный GMS APEX, в старом recovery используйте `adb reboot` или сначала обновите TWRP.
 
 Обновления: Настройки → Система → Обновления системы (A/B, ставятся во второй слот, данные и TWRP
 сохраняются). Новый `…-TWRP.zip` тоже можно поставить из TWRP поверх LineageOS без потери данных.
 
-GApps и Magisk переживают обновление по воздуху начиная с 24.0-test6: сборка сохраняет Play services,
-которые TWRP перенёс из APEX MindTheGapps. Если после обновления Play services всё же падают:
-TWRP → Install → MindTheGapps → Reboot → System.
+Начиная с 24.0-test6 при OTA сохраняются GApps и Magisk, включая уже распакованные
+сервисы Google. Если всё работает, оставьте их как есть. Повторная установка MindTheGapps
+поверх распакованных сервисов может оставить одновременно APK и APEX. Если на ядре без
+EROFS пропустили шаг совместимости, сначала выполните его в меню «Дополнительно».
 
 ### Репозитории
 
