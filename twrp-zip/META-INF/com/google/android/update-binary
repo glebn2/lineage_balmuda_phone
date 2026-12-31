@@ -1,7 +1,14 @@
 #!/sbin/sh
-# LineageOS installer for BALMUDA Phone (TWRP). Writes the active slot: logical partitions in super,
-# boot, dtbo, vbmeta and vbmeta_system. Data is kept when LineageOS is already installed, otherwise wiped.
-# Arguments: $1 API version, $2 console fd, $3 zip path.
+# LineageOS installer for BALMUDA Phone (TWRP). Based on the TWRP-session rollback zip: same rebuild of the
+# qti_dynamic_partitions group in super.
+# Writes to the ACTIVE slot: logical partitions in super (system/system_ext/product/vendor/odm), boot, dtbo,
+# vbmeta, vbmeta_system. recovery (TWRP), bootloaders/firmware and the other slot are left alone.
+# Data: kept for recognized LineageOS (or after an interrupted install of this zip); anything else is a
+# first install over stock and is overwritten. Leftovers of stock OTA updates (*-cow partitions and their
+# device-mapper devices, /metadata/ota) are removed as part of the overwrite, never a reason to stop.
+# Logical partitions stay mapped at the end (/dev/block/mapper/*), so GApps/Magisk can be flashed right away.
+# Images are stored as 128 MiB chunks named after slot b (system_b.000 ...), written to the active slot.
+# TWRP args: $1 API version, $2 console fd, $3 zip path.
 
 OUTFD=$2
 ZIP=$3

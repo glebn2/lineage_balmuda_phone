@@ -30,7 +30,7 @@ TWRP image: [twrp_device_balmuda_A101BM releases](https://github.com/glebn2/twrp
    With [TWRP 20261213](https://github.com/glebn2/twrp_device_balmuda_A101BM/releases/tag/twrp-3.7.1-20261213)
    or later, choose the next step based on the Android kernel.
    - **LineageOS 24.0-20261129 or another kernel without EROFS:** open **Advanced → GApps compatibility fix** and swipe to confirm.
-   - **Working native GMS APEX support (including v7 and v9):** skip the fix.
+   - **LineageOS 24.0-20261213 and newer (native EROFS / GMS APEX):** skip the fix.
 5. **First install over stock erases data.** If the ROM ZIP was on internal storage, choose
    Wipe → Format Data after installing the ZIPs, then type `yes`. A ROM installed from
    ADB sideload or USB OTG formats data automatically.
@@ -93,9 +93,11 @@ Signed release:
 
 ## Notes
 
-- Custom-built Linux 4.19.325-cip136 kernel ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250),
-  ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT, `BINDER_FREEZER`, TCP BBR, rebuilt Kyocera tri-LED
-  driver, 4-level ILITEK glove mode).
+- Custom-built Linux `4.19.325-balmuda` kernel ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250)):
+  Clang ThinLTO (`ARMv8.2-A + rcpc`), Shadow Call Stack, ADPF `uclamp`, EROFS, exFAT (UTF-8),
+  `BINDER_FREEZER` with `freeze_notification`, `RCU_LAZY`, `LZ4_FAST_DEC_LOOP` + anon workingset
+  refault, `UFFDIO_MODE_MMAP_TRYLOCK`, `sys_futex_waitv`, TCP `BBR + fq`, `Smart LPD`, rebuilt
+  Kyocera tri-LED driver with `BALMUDA Stock` fade, and 4-level ILITEK glove mode.
   Optional root is provided as a separate `AnyKernel3-ksu-…zip` release asset (KernelSU-Next,
   branch [`lineage-24.0-ksu`](https://github.com/glebn2/android_kernel_balmuda_sm7250/tree/lineage-24.0-ksu));
   the main ROM remains clean and unrooted.
@@ -145,7 +147,7 @@ their respective owners.
    и новее следующий шаг зависит от ядра Android.
    - **LineageOS 24.0-20261129 и другие ядра без EROFS.** Откройте **Дополнительно → Совместимость GApps**
      (Advanced → GApps compatibility fix) и подтвердите действие свайпом.
-   - **Ядро с работающим нативным GMS APEX, включая v7 и v9.** Пропустите этот шаг.
+   - **LineageOS 24.0-20261213 и новее (нативный EROFS / GMS APEX).** Пропустите этот шаг.
 5. **Первая установка поверх стока стирает данные.** Если ZIP прошивки во внутренней
    памяти, после установки всех ZIP выберите Wipe → Format Data и введите `yes`.
    При установке прошивки через ADB sideload или USB OTG установщик форматирует данные сам.
@@ -180,9 +182,11 @@ TWRP для BALMUDA Phone: [twrp_device_balmuda_A101BM](https://github.com/glebn
 
 ### Примечания
 
-- Собственное ядро Linux 4.19.325-cip136 ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250),
-  ThinLTO, Shadow Call Stack, KFENCE, EROFS, exFAT, `BINDER_FREEZER`, TCP BBR, переписанный драйвер
-  RGB-светодиода, 4-уровневый режим перчаток ILITEK).
+- Собственное ядро Linux `4.19.325-balmuda` ([android_kernel_balmuda_sm7250](https://github.com/glebn2/android_kernel_balmuda_sm7250)):
+  Clang ThinLTO (`ARMv8.2-A + rcpc`), Shadow Call Stack, ADPF `uclamp`, EROFS, exFAT (UTF-8),
+  `BINDER_FREEZER` с `freeze_notification`, `RCU_LAZY`, `LZ4_FAST_DEC_LOOP` + защита активных
+  страниц ZRAM, `UFFDIO_MODE_MMAP_TRYLOCK`, `sys_futex_waitv`, TCP `BBR + fq`, `Smart LPD`,
+  переписанный драйвер RGB-светодиода с профилем `BALMUDA Stock` и 4-уровневый режим перчаток ILITEK.
   Опциональный root (KernelSU-Next, ветка [`lineage-24.0-ksu`](https://github.com/glebn2/android_kernel_balmuda_sm7250/tree/lineage-24.0-ksu))
   публикуется отдельным архивом `AnyKernel3-ksu-…zip` в релизах; основная прошивка остаётся чистой (без root).
 - В заголовке boot-образа сохранена стоковая версия (11.0.0 / 2023-09), чтобы TWRP расшифровывал `/data`.
